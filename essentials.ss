@@ -13,6 +13,19 @@
        (let ([v e]) body)))
 (define-parser parse-R1 R1)
 
+(define-language C0
+  (terminals
+   (int (i))
+   (var (v))
+   (label (l)))
+  (entry Program)
+  (Arg (a) i v)
+  (Exp (e) a (read) (- a) (+ a0 a1))
+  (Stmt (s) (assign v e))
+  (Tail (t) (return e) (seq s t))
+  (Program (p) (program ([l* t*] ...))))
+(define-parser parse-C0 C0)
+
 (define-pass interp-R1 : R1 (e) -> * (int)
   (Exp : Exp (e [env '()]) -> * (int)
        [,i i]
@@ -68,6 +81,10 @@
         [,i (values i '())]
         [,v (values v '())]
         [else (let ([t (tmp)]) (values t (list (cons t (Exp e)))))]))
+
+(define-pass explicate-control : R1 (e) -> C0 ()
+  ;; TODO: implement this
+  )
 
 (define (int? x)
   (and (and (integer? x) (exact? x))
