@@ -3,21 +3,7 @@
   (import (except (scheme) reset abort))
   (import (only $system $null-continuation))
 
-  (module (virtual-register)
-    (export define-virtual-register)
-    (import (chezscheme))
-    (meta define virtual-reg-counter 0)
-    (define-syntax (define-virtual-register stx)
-      (syntax-case stx ()
-        [(_ id)
-         (let ([r virtual-reg-counter])
-           (set! virtual-reg-counter (add1 virtual-reg-counter))
-           #`(define-syntax id
-               (identifier-syntax
-                [id (virtual-register #,r)]
-                [(set! id e) (set-virtual-register! #,r e)])))])))
-
-  (define-virtual-register prompt-stack)
+  (define prompt-stack '())
 
   (define (prompt-stack-pop!)
     (if (null? prompt-stack)
@@ -79,6 +65,4 @@
 
   (define-syntax shift0
     (syntax-rules ()
-      [(_ k body ...) (shift0* (lambda (k) body ...))]))
-
-  (set! prompt-stack '()))
+      [(_ k body ...) (shift0* (lambda (k) body ...))])))

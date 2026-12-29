@@ -35,7 +35,7 @@
   (Exp (e body)
        val
        (let/fun (v v* ...) body e)
-       (let/join (v v?) body e)
+       (let/join (v (maybe v?)) body e)
        (jump v val?)
        (if val e0 e1)
        (let v (v* val ...) e)
@@ -50,6 +50,16 @@
        (+ (let/tuple v (val ...) e)
           (let/proj v0 v1 i e))))
 (define-parser parse-Anf1 Anf1)
+
+(define-language Anf2
+  (extends Anf1)
+  (entry Program)
+  (Exp (e body) (- (let/fun (v v* ...) body e)
+                   (let/join (v (maybe v?)) body e)))
+  (Join (j) (+ (join (v (maybe v?)) body)))
+  (Func (f) (+ (fun (v v* ...) j* ...)))
+  (Program (p) (+ (program f* ...))))
+(define-parser parse-Anf2 Anf2)
 
 (define (int? x)
   (and (and (integer? x) (exact? x))
@@ -152,6 +162,29 @@
         (let ([ptr (fresh v*)])
           `(let/proj ,ptr ,v* 0 (let ,v (,ptr ,v* ,val ...) ,e)))]))
 
+(define-pass hoist-Anf1 : Anf1 (e) -> Anf2 ()
+  (definitions
+    (define fs '())
+    (define js (make-parameter '())))
+  (Exp : Exp (e) -> Exp ()
+       [(let/fun (,v ,v* ...) ,body ,[e])
+        (parameterize ([js '()])
+          (let* ([body (Exp body)]
+                 [entry (fresh 'entry)]
+                 [fn (with-output-language (Anf2 Func)
+                       `(fun (,v ,v* ...) ,(js) ...
+                             (join (,entry ,#f) ,body)))])
+            (set! fs (cons fn fs))))
+        e]
+       [(let/join (,v ,v?) ,[body] ,[e])
+        (let ([join (with-output-language (Anf2 Join)
+                      `(join (,v ,v?) ,body))])
+          (js (cons join (js)))
+          e)])
+  (let ([body (Exp e)]
+        [entry (fresh 'entry)])
+    `(program ,fs ... (fun (main) ,(js) ... (join (,entry #f) ,body)))))
+
 (define (test-simplify-Lam0 e)
   (unparse-Lam1 (simplify-Lam0 (parse-Lam0 e))))
 (define (test-alpha-rename-Lam1 e)
@@ -160,6 +193,8 @@
   (unparse-Anf0 (anf-convert-Lam1 (parse-Lam1 e))))
 (define (test-closure-convert-Anf0 e)
   (unparse-Anf1 (closure-convert-Anf0 (parse-Anf0 e))))
+(define (test-hoist-Anf1 e)
+  (unparse-Anf2 (hoist-Anf1 (parse-Anf1 e))))
 
 (test-simplify-Lam0 '(+ 1 2 3 4))
 (test-simplify-Lam0 '(- 1 2 3 4))
@@ -170,6 +205,9 @@
  '((lambda x (if (+ x 1) ((lambda y (+ x y)) 1) (* x 3))) 1))
 (test-closure-convert-Anf0
  (test-anf-convert-Lam1 '(((lambda x (lambda y (+ x y))) 1) 2)))
+(test-hoist-Anf1
+ (test-closure-convert-Anf0
+  (test-anf-convert-Lam1 '(((lambda x (lambda y (+ x y))) 1) 2))))
 
 ;; Local Variables:
 ;; eval: (put 'meta 'scheme-indent-function 2)
