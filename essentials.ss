@@ -1,4 +1,5 @@
-(import (nanopass))
+(import (nanopass)
+        (utils))
 
 (define-language R1
   (terminals
@@ -23,8 +24,16 @@
   (Exp (e) a (read) (- a) (+ a0 a1))
   (Stmt (s) (assign v e))
   (Tail (t) (return e) (seq s t))
-  (Program (p) (program ([l* t*] ...))))
+  (Program (p) (program ([l* . t*] ...))))
 (define-parser parse-C0 C0)
+
+(define-language C0-locals
+  (extends C0)
+  (Locals (locs) (+ (locals . (v* ...))))
+  (Program (p)
+           (- (program ([l* . t*] ...)))
+           (+ (program (locs) ([l* . t*] ...)))))
+(define-parser parse-C0-locals C0-locals)
 
 (define-pass interp-R1 : R1 (e) -> * (int)
   (Exp : Exp (e [env '()]) -> * (int)
@@ -83,20 +92,52 @@
         [else (let ([t (tmp)]) (values t (list (cons t (Exp e)))))]))
 
 (define-pass explicate-control : R1 (e) -> C0 ()
-  ;; TODO: implement this
-  )
+  (Arg : Exp (e) -> Arg ())
+  (Exp : Exp (e) -> Exp ())
+  (Tail : Exp (e) -> Tail ()
+        [(let ([,v ,e]) ,[t]) (Assign e v t)]
+        [else `(return ,(Exp e))])
+  (Assign : Exp (e v tail) -> Tail ()
+          [(let ([,v2 ,e2]) ,e3) (Assign e2 v2 (Assign e3 v tail))]
+          [else `(seq (assign ,v ,(Exp e)) ,tail)])
+  (Program : Exp (e) -> Program ()
+           [else (let ([tail (Tail e)]) `(program ((,'start . ,tail))))]))
+
+(define-pass uncover-locals : C0 (p) -> C0-locals ()
+  (definitions (define locals '()))
+  (Exp : Exp (e) -> Exp () [,v (set! locals (set-cons v locals)) v])
+  (Stmt : Stmt (s) -> Stmt ()
+        [(assign ,v ,[e]) (set! locals (set-cons v locals)) `(assign ,v ,e)])
+  (Program : Program (p) -> Program ()
+           [(program ([,l* . ,[t*]] ...))
+            `(program ((locals . (,locals ...))) ([,l* . ,t*] ...))]))
 
 (define (int? x)
   (and (and (integer? x) (exact? x))
        (<= (- (expt 2 60)) x (- (expt 2 60) 1))))
 (define var? symbol?)
+(define label? symbol?)
 
 (define (test-interp-R1 e) (interp-R1 (parse-R1 e)))
 (define (test-uniquify e) (unparse-R1 (uniquify (parse-R1 e))))
 (define (test-remove-complex e) (unparse-R1 (remove-complex (parse-R1 e))))
+(define (test-explicate-control e)
+  (unparse-C0 (explicate-control (parse-R1 e))))
+(define (test-uncover-locals e)
+  (unparse-C0-locals (uncover-locals (parse-C0 e))))
 
 (test-interp-R1 '(let ([x 1]) (+ x 1)))
 (test-uniquify '(let ([x 1]) (let ([x 2]) (+ x 1))))
 (test-remove-complex '(+ (+ 1 2) (+ 3 4)))
 ;; not flattening lets is ok here, not strictly ANF form
 (test-remove-complex '(+ 1 (let ([x 2]) (+ x 3))))
+(test-explicate-control (test-remove-complex '(+ 1 (let ([x 2]) (+ x 3)))))
+(test-uncover-locals
+ (test-explicate-control (test-remove-complex '(+ 1 (let ([x 2]) (+ x 3))))))
+
+;; Local Variables:
+;; eval: (put 'Assign 'scheme-indent-function 2)
+;; eval: (put 'meta 'scheme-indent-function 2)
+;; eval: (put 'with-output-language 'scheme-indent-function 1)
+;; eval: (put 'nanopass-case 'scheme-indent-function 2)
+;; End:
