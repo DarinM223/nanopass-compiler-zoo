@@ -1,5 +1,4 @@
-(import (nanopass)
-        (utils))
+(import (nanopass) (utils))
 
 (define-language R1
   (terminals
@@ -34,6 +33,29 @@
            (- (program ([l* . t*] ...)))
            (+ (program (locs) ([l* . t*] ...)))))
 (define-parser parse-C0-locals C0-locals)
+
+(define-language X860
+  (terminals
+   (int (i))
+   (register (r))
+   (var (v))
+   (label (l)))
+  (entry Program)
+  (Arg (a) (int i) (reg r) (deref r i) (var v))
+  (Instr (instr)
+         (addq a0 a1)
+         (subq a0 a1)
+         (movq a0 a1)
+         (retq)
+         (negq a)
+         (callq l)
+         (pushq a)
+         (popq a))
+  (Instrs (instrs) (instr* ...))
+  (Block (b) (block instrs))
+  (Locals (locs) (locals . (v* ...)))
+  (Program (p) (program (locs) ([l* . b*] ...))))
+(define-parser parse-X860 X860)
 
 (define-pass interp-R1 : R1 (e) -> * (int)
   (Exp : Exp (e [env '()]) -> * (int)
@@ -112,11 +134,46 @@
            [(program ([,l* . ,[t*]] ...))
             `(program ((locals . (,locals ...))) ([,l* . ,t*] ...))]))
 
+(define-pass select-instructions : C0-locals (p) -> X860 ()
+  (Arg : Arg (a) -> Arg () [,i `(int ,i)] [,v `(var ,v)])
+  (Stmt : Stmt (s) -> Instrs ()
+        [(assign ,v ,i) `((movq (int ,i) (var ,v)))]
+        [(assign ,v0 ,v1) (if (eq? v0 v1) `() `((movq (var ,v0) (var ,v1))))]
+        [(assign ,v (read)) `((callq "read_int") (movq (reg rax) (var ,v)))]
+        [(assign ,v0 (- ,v1)) (guard (eq? v0 v1)) `((negq (var ,v0)))]
+        [(assign ,v (- ,a)) `((movq ,(Arg a) (var ,v)) (negq (var ,v)))]
+        [(assign ,v0 (+ ,a ,v1)) (guard (eq? v0 v1))
+         `((addq ,(Arg a) (var ,v0)))]
+        [(assign ,v0 (+ ,v1 ,a)) (guard (eq? v0 v1))
+         `((addq ,(Arg a) (var ,v0)))]
+        [(assign ,v (+ ,a0 ,a1)) `((movq ,(Arg a0) (var ,v))
+                                   (addq ,(Arg a1) (var ,v)))])
+  (Tail : Tail (t) -> Instrs ()
+        [(return ,i) `((movq (int ,i) (reg rax)) (retq))]
+        [(return ,v) `((movq (var ,v) (reg rax)) (retq))]
+        [(return (read)) `((callq "read_int") (retq))]
+        [(return (+ ,a0 ,a1)) `((movq ,(Arg a0) (reg rax))
+                                (addq ,(Arg a1) (reg rax))
+                                (retq))]
+        [(return (- ,a)) `((movq ,(Arg a) (reg rax)) (negq (reg rax)) (retq))]
+        [(seq ,[instrs0] ,[instrs1])
+         (nanopass-case (X860 Instrs) instrs0
+           [(,instr0* ...) (nanopass-case (X860 Instrs) instrs1
+                             [(,instr1* ...) `(,instr0* ... ,instr1* ...)])])])
+  (Block : Tail (t) -> Block () [else `(block ,(Tail t))])
+  (Program : Program (p) -> Program ()
+           [(program (,[locs]) ([,l* . ,[b*]] ...))
+            `(program (,locs) ([,l* . ,b*] ...))]))
+
 (define (int? x)
   (and (and (integer? x) (exact? x))
        (<= (- (expt 2 60)) x (- (expt 2 60) 1))))
 (define var? symbol?)
 (define label? symbol?)
+(define (register? s)
+  (and (symbol? s)
+       (memq s '(rsp rbp rax rbx rcx rdx rsi rdi r8
+                     r9 r10 r11 r12 r13 r14 r15))))
 
 (define (test-interp-R1 e) (interp-R1 (parse-R1 e)))
 (define (test-uniquify e) (unparse-R1 (uniquify (parse-R1 e))))
@@ -125,6 +182,8 @@
   (unparse-C0 (explicate-control (parse-R1 e))))
 (define (test-uncover-locals e)
   (unparse-C0-locals (uncover-locals (parse-C0 e))))
+(define (test-select-instructions e)
+  (unparse-X860 (select-instructions (parse-C0-locals e))))
 
 (test-interp-R1 '(let ([x 1]) (+ x 1)))
 (test-uniquify '(let ([x 1]) (let ([x 2]) (+ x 1))))
@@ -134,6 +193,9 @@
 (test-explicate-control (test-remove-complex '(+ 1 (let ([x 2]) (+ x 3)))))
 (test-uncover-locals
  (test-explicate-control (test-remove-complex '(+ 1 (let ([x 2]) (+ x 3))))))
+(test-select-instructions
+ (test-uncover-locals
+  (test-explicate-control (test-remove-complex '(+ 1 (let ([x 2]) (+ x 3)))))))
 
 ;; Local Variables:
 ;; eval: (put 'Assign 'scheme-indent-function 2)
