@@ -1,6 +1,4 @@
-(import (nanopass)
-        (utils)
-        (delimcc))
+(import (nanopass) (utils) (delimcc))
 
 (define-language Lam0
   (terminals (int (i)) (var (v)))
@@ -135,10 +133,11 @@
          (union fbody fe)]
         [(let/join (,v ,v?)
                    ,[body (if v? (set-cons v? env) env) -> * fbody]
-                   ,[e -> * fe])
+                   ,[e env -> * fe])
          (union fbody fe)]
         [(jump ,v ,val?) (if val? (free-val val? env) '())]
-        [(if ,val ,[* fe0] ,[* fe1]) (union (free-val val env) fe0 fe1)]
+        [(if ,val ,[e0 env -> * fe0] ,[e1 env -> * fe1])
+         (union (free-val val env) fe0 fe1)]
         [(let ,v (,v* ,val ...) ,[e (set-cons v env) -> * fe])
          (union fe
                 (free v* env)
@@ -184,7 +183,16 @@
         (let ([join (with-output-language (Anf2 Join)
                       `(join (,v ,v?) ,body))])
           (js (cons join (js)))
-          e)])
+          e)]
+       [(if ,val ,[e0] ,[e1])
+        (let* ([thn (fresh 'then)]
+               [els (fresh 'else)]
+               [thn-join (with-output-language (Anf2 Join)
+                           `(join (,thn ,#f) ,e0))]
+               [els-join (with-output-language (Anf2 Join)
+                           `(join (,els ,#f) ,e1))])
+          (js (cons thn-join (cons els-join (js))))
+          `(if ,val (jump ,thn ,#f) (jump ,els ,#f)))])
   (let ([body (Exp e)]
         [entry (fresh 'entry)])
     `(program ,fs ... (fun (main) ,(js) ... (join (,entry #f) ,body)))))
@@ -324,6 +332,15 @@
  (test-hoist-Anf1
   (test-closure-convert-Anf0
    (test-anf-convert-Lam1 '(((lambda x (lambda y (+ x y))) 1) 2)))))
+
+(define z-combinator
+  '(((lambda g ((lambda x (g (lambda v ((x x) v))))
+                (lambda x (g (lambda v ((x x) v))))))
+     (lambda f (lambda x (if x (if (- x 1) (* x (f (- x 1))) 1) 1))))
+    5))
+(test-lower-Anf2
+ (test-hoist-Anf1
+  (test-closure-convert-Anf0 (test-anf-convert-Lam1 z-combinator))))
 
 ;; Local Variables:
 ;; eval: (put 'meta 'scheme-indent-function 2)
